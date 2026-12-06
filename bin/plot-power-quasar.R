@@ -152,6 +152,9 @@ make_power_plot <- function(variant_data, gene_data, method_keys) {
 
 all_methods <- c("lm", "nb_glm", "p_glmm_id", "lmm_sc", "p_glmm_sc")
 comparison_methods <- c("lm", "nb_glm", "p_glmm_sc")
+comparison_methods <- comparison_methods[
+  unname(method_lookup[comparison_methods]) %in% variant_plot_data$type
+]
 
 ggsave(
   "power-quasar-comparison-plot.pdf",

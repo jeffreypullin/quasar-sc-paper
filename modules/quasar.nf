@@ -21,7 +21,7 @@ process COMBINE_SC_COVS {
 
     script:
     """
-    # Donor-level expression PCs 1-5, matching combine-pb-covs.R.
+    # Donor-level expression PCs 1-2, matching combine-pb-covs.R.
     combine-sc-covs.R "${info.cell_type}" "$pb_expr_covs" "$sc_expr_covs" "$geno_pcs"
     mv "${info.cell_type}-covs.tsv" "${info.dataset}-${info.cell_type}-covs.tsv"
     """
@@ -80,6 +80,39 @@ process RUN_QUASAR_PB {
       --verbose
     gzip "${info.dataset}-${info.model}-${info.chr}-${info.cell_type}-${info.int_cov}-quasar-cis-variant.txt"
     gzip "${info.dataset}-${info.model}-${info.chr}-${info.cell_type}-${info.int_cov}-quasar-cis-region.txt"
+    """
+}
+
+// NB-GLM without randomised quantile residuals (Pearson-style working residuals).
+// info.model is "nb_glm_no_quant" for distinct output names; QuASAR still gets --model nb_glm.
+process RUN_QUASAR_PB_NB_NO_QUANT {
+    label "pb_quasar"
+
+    input: tuple val(info), val(pheno_bed), val(covs), val(plink_bed), val(grm)
+    output: tuple val(info),
+        path("${info.dataset}-${info.model}-${info.chr}-${info.cell_type}-${info.int_cov}-quasar-cis-region.txt.gz"),
+        path("${info.dataset}-${info.model}-${info.chr}-${info.cell_type}-${info.int_cov}-quasar-cis-variant.txt.gz"),
+        path("${info.dataset}-${info.model}-${info.chr}-${info.cell_type}-${info.int_cov}-time.txt")
+
+    script:
+    def prefix = "${plink_bed.getParent().toString() + '/' + plink_bed.getSimpleName()}"
+    def interaction_cov = info.interaction_cov ?: info.int_cov
+    def int_flag = (info.int_cov != "none") ? "-i ${interaction_cov}" : ""
+    def base = "${info.dataset}-${info.model}-${info.chr}-${info.cell_type}-${info.int_cov}"
+    """
+    /usr/bin/time -p -o "${base}-time.txt" \
+      ${params.quasar_bin} \
+      -p "$prefix" \
+      -b "$pheno_bed" \
+      -c "$covs" \
+      -o "${base}" \
+      --model nb_glm \
+      --mode cis \
+      --use-apl \
+      ${int_flag} \
+      --verbose
+    gzip "${base}-quasar-cis-variant.txt"
+    gzip "${base}-quasar-cis-region.txt"
     """
 }
 
@@ -142,6 +175,37 @@ process RUN_QUASAR_SC {
       ${int_flag} \
       ${cg_flag} \
       ${ablate_flag} \
+      --verbose
+    gzip "${base}-quasar-cis-variant.txt"
+    gzip "${base}-quasar-cis-region.txt"
+    """
+}
+
+process RUN_QUASAR_SC_COARSEN {
+    label "sc_quasar"
+
+    input: tuple val(info), val(pheno_bed), val(covs), val(anno), val(plink_bed), val(cell_groups)
+    output: tuple val(info),
+        path("${info.dataset}-${info.chr}-${info.cell_type}-${info.model}-${info.data_type}-${info.int_cov}-K${info.k}${Utils.coarsenSuffix(info)}-quasar-cis-region.txt.gz"),
+        path("${info.dataset}-${info.chr}-${info.cell_type}-${info.model}-${info.data_type}-${info.int_cov}-K${info.k}${Utils.coarsenSuffix(info)}-quasar-cis-variant.txt.gz"),
+        path("${info.dataset}-${info.chr}-${info.cell_type}-${info.model}-${info.data_type}-${info.int_cov}-K${info.k}${Utils.coarsenSuffix(info)}-time.txt")
+
+    script:
+    def prefix = "${plink_bed.getParent().toString() + '/' + plink_bed.getSimpleName()}"
+    def interaction_cov = info.interaction_cov ?: info.int_cov
+    def base = "${info.dataset}-${info.chr}-${info.cell_type}-${info.model}-${info.data_type}-${info.int_cov}-K${info.k}${Utils.coarsenSuffix(info)}"
+    """
+    /usr/bin/time -p -o "${base}-time.txt" \
+      ${params.quasar_bin} \
+      --plink "$prefix" \
+      --sc-pheno "$pheno_bed" \
+      --anno "$anno" \
+      --cov "$covs" \
+      --out "${base}" \
+      --model ${info.model} \
+      --mode          cis \
+      -i '${interaction_cov}' \
+      --coarsen-cells ${info.coarsen_cells} \
       --verbose
     gzip "${base}-quasar-cis-variant.txt"
     gzip "${base}-quasar-cis-region.txt"
@@ -279,6 +343,56 @@ process RUN_QUASAR_PB_GWAS {
     """
 }
 
+// Unthresholded trans mapping of one genotype window, for a handful of genes.
+process RUN_QUASAR_PB_REGION {
+    label "sc_quasar_gwas"
+
+    input:
+        tuple val(info), val(pheno_bed), val(covs), val(plink_bed), val(gene_ids)
+        val region
+    output:
+        path("${info.dataset}-region-${info.model}-${info.cell_type}.tsv")
+
+    script:
+    def prefix = "${plink_bed.getParent().toString() + '/' + plink_bed.getSimpleName()}"
+    def out_base = "${info.dataset}-region-${info.model}-${info.cell_type}"
+    """
+    ${params.quasar_bin} \
+      -p "$prefix" \
+      -b "$pheno_bed" \
+      -c "$covs" \
+      --out "${out_base}" \
+      --model "${info.model}" \
+      --mode gwas \
+      --pheno-ids "$gene_ids" \
+      --region "$region" \
+      --verbose
+    mv "${out_base}-quasar-gwas-variant.txt" "${out_base}.tsv"
+    """
+}
+
+process COMPUTE_REGION_LD {
+    conda "$projectDir/envs/cli.yaml"
+    label "tiny"
+
+    input:
+        val plink_bed
+        val region
+        val lead_snp
+    output: path("region-ld.vcor")
+
+    script:
+    def prefix = "${plink_bed.getParent().toString() + '/' + plink_bed.getSimpleName()}"
+    def (chr, range) = region.split(":")
+    def (from_bp, to_bp) = range.split("-")
+    """
+    plink2 --bfile "$prefix" --chr $chr --from-bp $from_bp --to-bp $to_bp \
+      --r2-unphased --ld-snp "$lead_snp" \
+      --ld-window-kb 2000 --ld-window 100000 --ld-window-r2 0 \
+      --out region-ld
+    """
+}
+
 process RUN_QUASAR_GWAS {
     label "sc_quasar_gwas"
 
@@ -344,6 +458,7 @@ process RUN_QUASAR_SC_PC_GWAS {
 }
 
 process COMPUTE_QUASAR_POWER {
+    conda "$projectDir/envs/r-tidy.yaml"
     label "nano"
     
     input: tuple val(info), val(region_file), val(variant_file), val(time_file), val(gene_properties_files)

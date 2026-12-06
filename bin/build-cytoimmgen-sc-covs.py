@@ -31,6 +31,16 @@ def one_hot(series: pd.Series, prefix: str, drop_first: bool = True) -> pd.DataF
     return out
 
 
+def timepoint_to_hours(val: str) -> float:
+    """Map labels like 0h / 16h / 40h / 5d to hours since stimulation."""
+    s = str(val).strip().lower()
+    if s.endswith("h"):
+        return float(s[:-1])
+    if s.endswith("d"):
+        return float(s[:-1]) * 24.0
+    return float(s)
+
+
 def main() -> None:
     (
         sc_pheno_path,

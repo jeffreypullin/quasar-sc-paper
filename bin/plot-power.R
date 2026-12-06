@@ -275,41 +275,10 @@ sc_pglmm_genes <- sc_pglmm_files |>
   ) |>
   mutate(type = "sc-p_glmm_sc")
 
-pb_lm_files <- pb_data_files |>
-  filter(
-    dataset == "onek1k",
-    cell_type %in% example_cell_types,
-    model == "lm",
-    pb_type == "logcounts",
-    int_cov == "none",
-    cell_frac == 1,
-    indiv_frac == 1,
-    min_n_cells < 0,
-    count_frac == 1
-  )
-
-pb_lm_variants <- pb_lm_files |>
-  rowwise() |>
-  mutate(n_sig_variant = list(read_tsv(power_file, show_col_types = FALSE))) |>
-  unnest(n_sig_variant) |>
-  summarise(n_sig_variant = sum(n_sig_variant), .by = cell_type) |>
-  mutate(type = "pb-lm")
-
-pb_lm_genes <- pb_lm_files |>
-  rowwise() |>
-  mutate(test = list(read_tsv(region_file, show_col_types = FALSE))) |>
-  unnest(test) |>
-  summarise(
-    n_sig_gene = sum(p.adjust(pvalue, method = "BH") < 0.05, na.rm = TRUE),
-    .by = cell_type
-  ) |>
-  mutate(type = "pb-lm")
-
-saige_vs_quasar <- function(saige, quasar, pseudobulk, value) {
+saige_vs_quasar <- function(saige, quasar, value) {
   bind_rows(
     saige |> mutate(type = "saigeqtl"),
-    quasar,
-    pseudobulk
+    quasar
   ) |>
     filter(cell_type %in% example_cell_types) |>
     mutate(
@@ -317,17 +286,15 @@ saige_vs_quasar <- function(saige, quasar, pseudobulk, value) {
       type = factor(
         case_when(
           type == "saigeqtl" ~ "SAIGE-QTL",
-          type == "sc-p_glmm_sc" ~ "Single-cell quasar P-GLMM",
-          type == "pb-lm" ~ "Pseudobulk LM"
+          type == "sc-p_glmm_sc" ~ "Single-cell quasar P-GLMM"
         ),
-        levels = c("Pseudobulk LM", "SAIGE-QTL", "Single-cell quasar P-GLMM")
+        levels = c("SAIGE-QTL", "Single-cell quasar P-GLMM")
       ),
       value = .data[[value]]
     )
 }
 
 saige_vs_quasar_cols <- c(
-  "Pseudobulk LM" = method_col_lookup[["Pseudobulk LM"]],
   "SAIGE-QTL" = method_col_lookup[["SAIGE-QTL"]],
   "Single-cell quasar P-GLMM" = method_col_lookup[["Single-cell P-GLMM"]]
 )
@@ -335,7 +302,6 @@ saige_vs_quasar_cols <- c(
 p_saige_variant <- saige_vs_quasar(
   saigeqtl_n_sig_var_data,
   sc_pglmm_variants,
-  pb_lm_variants,
   "n_sig_variant"
 ) |>
   ggplot(aes(cell_type, value, fill = type)) +
@@ -354,7 +320,6 @@ p_saige_variant <- saige_vs_quasar(
 p_saige_gene <- saige_vs_quasar(
   saigeqtl_n_sig_gene_data,
   sc_pglmm_genes,
-  pb_lm_genes,
   "n_sig_gene"
 ) |>
   ggplot(aes(cell_type, value, fill = type)) +
@@ -464,8 +429,8 @@ saveRDS(p_lmm, "power-p_glmm_sc-vs-lmm_sc-all-celltypes-plot.rds")
 
 b_all_method_levels <- c(
   "P-GLMM (counts)",
-  "LMM (log counts)",
-  "LMM (SCT residuals)"
+  "LMM (log counts)"
+  # "LMM (SCT residuals)"
 )
 
 b_all_files <- sc_data_files |>
@@ -480,15 +445,15 @@ b_all_files <- sc_data_files |>
     int_cov == "none",
     as.character(k) == "none",
     (model == "p_glmm_sc" & data_type == "counts") |
-      (model == "lmm_sc" & data_type == "log_counts") |
-      (model == "lmm_sc" & data_type == "sct_residuals")
+      (model == "lmm_sc" & data_type == "log_counts")
+      # | (model == "lmm_sc" & data_type == "sct_residuals")
   ) |>
   mutate(
     ablate = if ("ablate" %in% names(sc_data_files)) coalesce(as.character(ablate), "none") else "none",
     method = case_when(
       model == "p_glmm_sc" ~ "P-GLMM (counts)",
-      data_type == "log_counts" ~ "LMM (log counts)",
-      data_type == "sct_residuals" ~ "LMM (SCT residuals)"
+      data_type == "log_counts" ~ "LMM (log counts)"
+      # data_type == "sct_residuals" ~ "LMM (SCT residuals)"
     )
   ) |>
   filter(ablate %in% c("none", ""))
@@ -515,8 +480,8 @@ b_all_genes <- b_all_files |>
 
 b_all_cols <- c(
   "P-GLMM (counts)" = method_col_lookup[["Single-cell P-GLMM"]],
-  "LMM (log counts)" = method_col_lookup[["Single-cell LMM"]],
-  "LMM (SCT residuals)" = "#D55E00"
+  "LMM (log counts)" = method_col_lookup[["Single-cell LMM"]]
+  # "LMM (SCT residuals)" = "#D55E00"
 )
 
 plot_b_all_power <- function(data, y_label) {
@@ -652,6 +617,76 @@ ggsave(
   limitsize = FALSE
 )
 saveRDS(p_main, "power-lm-nb_glm-p_glmm_sc-lmm_sc-onek1k-plot.rds")
+
+improvement_summary <- full_join(
+  main_genes |>
+    select(cell_type, type, n_sig_gene) |>
+    mutate(method = unname(method_lookup[type])) |>
+    select(cell_type, method, n_sig_gene),
+  main_variants |>
+    select(cell_type, type, n_sig_variant) |>
+    mutate(method = unname(method_lookup[type])) |>
+    select(cell_type, method, n_sig_variant),
+  by = c("cell_type", "method")
+) |>
+  filter(method %in% main_method_levels) |>
+  mutate(
+    cell_type = coalesce(unname(cell_type_lookup[cell_type]), cell_type),
+    method = factor(method, levels = main_method_levels)
+  )
+
+improvement_wide <- improvement_summary |>
+  tidyr::pivot_wider(
+    names_from = method,
+    values_from = c(n_sig_gene, n_sig_variant),
+    names_sep = "__"
+  )
+
+rename_improvement <- function(nm) {
+  nm <- gsub("n_sig_gene__Pseudobulk LM", "n_egene_lm", nm, fixed = TRUE)
+  nm <- gsub("n_sig_gene__Pseudobulk NB-GLM", "n_egene_nb", nm, fixed = TRUE)
+  nm <- gsub("n_sig_gene__Single-cell P-GLMM", "n_egene_sc", nm, fixed = TRUE)
+  nm <- gsub("n_sig_variant__Pseudobulk LM", "n_eqtl_lm", nm, fixed = TRUE)
+  nm <- gsub("n_sig_variant__Pseudobulk NB-GLM", "n_eqtl_nb", nm, fixed = TRUE)
+  nm <- gsub("n_sig_variant__Single-cell P-GLMM", "n_eqtl_sc", nm, fixed = TRUE)
+  nm
+}
+
+improvement_wide <- improvement_wide |>
+  rename_with(rename_improvement) |>
+  mutate(
+    fold_egene_sc_vs_lm = n_egene_sc / n_egene_lm,
+    fold_egene_sc_vs_nb = n_egene_sc / n_egene_nb,
+    fold_eqtl_sc_vs_lm = n_eqtl_sc / n_eqtl_lm,
+    fold_eqtl_sc_vs_nb = n_eqtl_sc / n_eqtl_nb
+  ) |>
+  select(
+    cell_type,
+    n_egene_lm, n_egene_nb, n_egene_sc,
+    fold_egene_sc_vs_lm, fold_egene_sc_vs_nb,
+    n_eqtl_lm, n_eqtl_nb, n_eqtl_sc,
+    fold_eqtl_sc_vs_lm, fold_eqtl_sc_vs_nb
+  ) |>
+  arrange(desc(n_egene_sc))
+
+improvement_overall <- improvement_wide |>
+  summarise(
+    cell_type = "Overall",
+    across(
+      c(n_egene_lm, n_egene_nb, n_egene_sc, n_eqtl_lm, n_eqtl_nb, n_eqtl_sc),
+      \(x) sum(x, na.rm = TRUE)
+    )
+  ) |>
+  mutate(
+    fold_egene_sc_vs_lm = n_egene_sc / n_egene_lm,
+    fold_egene_sc_vs_nb = n_egene_sc / n_egene_nb,
+    fold_eqtl_sc_vs_lm = n_eqtl_sc / n_eqtl_lm,
+    fold_eqtl_sc_vs_nb = n_eqtl_sc / n_eqtl_nb
+  ) |>
+  select(any_of(names(improvement_wide)))
+
+bind_rows(improvement_wide, improvement_overall) |>
+  write_tsv("power-lm-nb-vs-sc-pglmm-improvement.tsv")
 
 weight_method_keys <- c("pb-lm_cw", "pb-lm", "sc-p_glmm_sc")
 weight_method_levels <- unname(method_lookup[weight_method_keys])

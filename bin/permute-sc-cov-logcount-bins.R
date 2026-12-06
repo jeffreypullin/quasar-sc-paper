@@ -43,7 +43,7 @@ cov_file <- args[[4]]
 counts_file <- args[[5]]
 n_bins <- if (length(args) >= 6) as.integer(args[[6]]) else 10L
 
-set.seed(as.numeric(ind) * 10 + 64)
+set.seed(as.numeric(ind) * 10 + 128)
 
 depth <- read_depth_from_counts(counts_file)
 

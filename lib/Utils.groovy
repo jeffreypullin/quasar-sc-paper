@@ -100,26 +100,44 @@ class Utils {
         info.ablate == "spa" ? " --spa-cutoff 1e300" : " --ablate-${info.ablate}".toString()
     }
 
+    // Used by RUN_QUASAR_SC_COARSEN output basenames (always a positive m).
+    static String coarsenSuffix(info) {
+        def m = info.coarsen_cells
+        if (!m || m == "none") return ""
+        "-C${m}".toString()
+    }
+
     // Tremor: full-data lm. tmm_int uses the TensorQTL covariates;
-    // logcounts stays on the OneK1K covariate set (sex, age, expr PC1–5, geno PC1–6).
-    // OneK1K: full-data lm, lm_cw, nb_glm, and p_glmm_id on the main clusters.
+    // logcounts stays on the OneK1K covariate set (sex, age, expr PC1–2, geno PC1–6).
+    // Randolph: full-data lm on logcounts, for the power comparison with p_glmm_sc.
+    // OneK1K: full-data lm, lm_cw, nb_glm, and p_glmm_id on the main clusters,
+    // plus the pseudobulk-lm cell- and donor-downsampling series.
     static boolean keepPbQuasarTemp(info) {
-        if (info.int_cov != "none" || !info.is_full_data) {
-            return false
-        }
+        if (info.int_cov != "none") return false
         if (info.dataset == "tremor") {
-            return info.model == "lm" && info.pb_type in ["tmm_int", "logcounts"]
+            return info.is_full_data && info.model == "lm" && info.pb_type in ["tmm_int", "logcounts"]
         }
-        info.dataset == "onek1k"
+        if (isRandolphDataset(info.dataset)) {
+            return info.is_full_data && info.model == "lm" && info.pb_type == "logcounts"
+        }
+        def onek1k_main = info.dataset == "onek1k"
+            && info.is_full_data
             && !(info.cell_type in ["B_all", "T_all"])
             && ((info.model == "lm" && info.pb_type == "logcounts")
                 || (info.model == "lm_cw" && info.pb_type == "logcounts")
                 || (info.model == "nb_glm" && info.pb_type == "counts")
                 || (info.model == "p_glmm_id" && info.pb_type == "counts"))
+        def onek1k_cell_frac = info.model == "lm"
+            && info.pb_type == "logcounts"
+            && isCellFracSeries(info)
+        def onek1k_donor_frac = info.model == "lm"
+            && info.pb_type == "logcounts"
+            && isDonorSubsampleSeries(info)
+        onek1k_main || onek1k_cell_frac || onek1k_donor_frac
     }
 
     // Tremor full-data lm genotype permutations, plus the OneK1K
-    // pseudobulk-lm cell-downsampling series used for the cell-fraction QQ plot.
+    // pseudobulk-lm cell- and donor-downsampling series.
     static boolean keepPbPermTemp(info) {
         if (info.dataset == "tremor") {
             return info.model == "lm"
@@ -130,15 +148,25 @@ class Utils {
         info.model == "lm"
             && info.pb_type == "logcounts"
             && info.int_cov == "none"
-            && isCellFracSeries(info)
+            && (isCellFracSeries(info) || isDonorSubsampleSeries(info))
     }
 
     // OneK1K uses the selection already applied to sc_quasar_input_full.
+    // Randolph is full-data counts with p_glmm_sc and bulk PCA covariates.
     // Tremor stays on full-data counts with p_glmm_sc and logcounts with lmm_sc,
     // each with bulk PCA and TensorQTL covariates.
     static boolean keepScQuasarTemp(info) {
         if (info.dataset == "onek1k") {
             return true
+        }
+        if (isRandolphDataset(info.dataset)) {
+            return info.is_full_data
+                && info.k == "none"
+                && info.int_cov == "none"
+                && info.cov_spec == "bulk_pca"
+                && !info.ablate
+                && info.model == "p_glmm_sc"
+                && info.data_type == "counts"
         }
         info.dataset == "tremor"
             && info.is_full_data
@@ -151,12 +179,22 @@ class Utils {
     }
 
     // Genotype permutations for the non-zero-fraction QQ plot. Tremor stays on
-    // full data. OneK1K also runs the p_glmm_sc cell-downsampling series used
-    // for the cell-fraction QQ plot.
+    // full data. Randolph is the full-data single-cell GLMM on each cluster.
+    // OneK1K also runs the p_glmm_sc cell-downsampling series used
+    // for the cell-fraction QQ plot, and the CD4_NC donor-fraction series.
     static boolean keepScPermTemp(info) {
         def is_sc_perm_model =
             (info.model == "p_glmm_sc" && info.data_type == "counts")
                 || (info.model == "lmm_sc" && info.data_type == "log_counts")
+        if (isRandolphDataset(info.dataset)) {
+            return info.is_full_data
+                && info.k == "none"
+                && info.int_cov == "none"
+                && info.cov_spec == "bulk_pca"
+                && !info.ablate
+                && info.model == "p_glmm_sc"
+                && info.data_type == "counts"
+        }
         if (info.dataset == "onek1k"
             && !(info.cell_type in ["B_all", "T_all"])
             && info.k == "none"
@@ -168,7 +206,7 @@ class Utils {
                 || (info.model == "p_glmm_sc"
                     && info.data_type == "counts"
                     && info.cov_spec == "bulk_pca"
-                    && isCellFracSeries(info))
+                    && (isCellFracSeries(info) || isDonorSubsampleSeries(info)))
         }
         info.dataset == "tremor"
             && !(info.cell_type in ["B_all", "T_all"])

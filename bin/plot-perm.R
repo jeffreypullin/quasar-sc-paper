@@ -148,11 +148,15 @@ compute_qq_data_by_maf <- function(variant_files) {
     mutate(log_x_bin_mid = seq(0.05, 5.95, by = 0.1)[as.numeric(x_bin)])
 }
 
+onek1k_cell_types <- c(
+  "CD4_NC", "CD4_ET", "CD4_SOX4", "CD8_ET", "CD8_NC", "CD8_S100B",
+  "NK", "NK_R", "Plasma", "B_Mem", "B_IN", "Mono_C", "Mono_NC", "DC"
+)
+
 overall_plot_data <- sc_data_files |>
   filter(model == "p_glmm_sc") |>
-  filter(cell_frac == 1) |>
-  filter(indiv_frac == 1) |>
-  filter(count_frac == 1) |>
+  filter(cell_frac == 1, indiv_frac == 1, min_n_cells < 0, count_frac == 1) |>
+  filter(cov_spec == "bulk_pca", int_cov == "none", as.character(k) == "none") |>
   mutate(
     dataset_label = if_else(
       startsWith(dataset, "randolph_"),
@@ -216,14 +220,17 @@ ggsave(
 
 saveRDS(example_plot, "perm-sc-p_glmm_sc-example-celltypes-plot.rds")
 
-n_panels <- n_distinct(overall_plot_data$cell_type)
+all_celltype_plot_data <- overall_plot_data |>
+  filter(dataset_label == "onek1k", cell_type %in% onek1k_cell_types)
+
+n_panels <- n_distinct(all_celltype_plot_data$cell_type)
 n_cols <- min(7L, n_panels)
 n_rows <- ceiling(n_panels / n_cols)
 
 ggsave(
   "perm-sc-p_glmm_sc-all-celltypes-plot.pdf",
   qq_plot(
-    overall_plot_data,
+    all_celltype_plot_data,
     facet_wrap(vars(cell_type), ncol = n_cols),
     title = "OneK1K"
   ),

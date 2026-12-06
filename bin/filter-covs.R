@@ -36,6 +36,10 @@ if (cov_spec == "bulk_pca") {
   covs <- covs |>
     select(sample_id, cell_id, sex, age,
            starts_with("geno_pc"), starts_with("PC_"), "pseudotime")
+} else if (cov_spec == "bulk_pca+scpc_all") {
+  covs <- covs |>
+    select(sample_id, cell_id, sex, age,
+           starts_with("geno_pc"), starts_with("PC_"), paste0("scPC_", 1:5))
 } else if (startsWith(cov_spec, "bulk_pca+starcat_")) {
   extra <- sub("^bulk_pca\\+", "", cov_spec)
   extra_cols <- if (extra == "starcat_all") {

@@ -29,16 +29,18 @@ n_cells_by_type <- cluster_sizes |>
   filter(!cell_type %in% c("B_all", "T_all")) |>
   select(cell_type, n_cells)
 
+# Full-data run: genes nonzero in more than 10% of donors.
 pb_manifest <- pb_data_files |>
   filter(
     dataset == "onek1k",
     model == "lm",
     pb_type == "logcounts",
     int_cov == "none",
-    indiv_frac == 1,
-    count_frac == 1,
-    min_n_cells < 0
-  )
+    as.numeric(cell_frac) == 1,
+    as.numeric(indiv_frac) == 1,
+    as.numeric(count_frac) == 1,
+    as.numeric(min_n_cells) < 0
+      )
 
 sc_manifest <- sc_data_files |>
   filter(
@@ -48,11 +50,12 @@ sc_manifest <- sc_data_files |>
     cov_spec == "bulk_pca",
     as.character(k) == "none",
     int_cov == "none",
-    indiv_frac == 1,
-    count_frac == 1,
-    min_n_cells < 0,
+    as.numeric(cell_frac) == 1,
+    as.numeric(indiv_frac) == 1,
+    as.numeric(count_frac) == 1,
+    as.numeric(min_n_cells) < 0,
     ablate == "donor-totals"
-  )
+      )
 
 time_data <- bind_rows(
   pb_manifest |> mutate(method = model),
@@ -66,12 +69,11 @@ time_data <- bind_rows(
   summarise(
     time = sum(time),
     n_cells = first(n_cells),
-    .by = c(cell_type, cell_frac, method)
+    .by = c(cell_type, method)
   ) |>
   mutate(
     method_label = factor(method_lookup[method], levels = method_levels),
-    hours = time / 3600,
-    n_cells = n_cells * cell_frac
+    hours = time / 3600
   )
 
 p <- time_data |>

@@ -2,26 +2,25 @@
 
 suppressPackageStartupMessages({
   library(ggplot2)
-  library(patchwork)
 })
 
 args <- commandArgs(trailingOnly = TRUE)
 
-cell_frac <- readRDS(args[1])
-prop_n_cells <- readRDS(args[2])
+bin <- readRDS(args[1]) +
+  labs(title = NULL) +
+  theme(
+    axis.title = element_text(size = 22),
+    axis.text = element_text(size = 18),
+    strip.text = element_text(size = 18)
+  )
 
-figure <- wrap_plots(
-  cell_frac,
-  prop_n_cells,
-  ncol = 1,
-  heights = c(10, 7)
-) +
-  plot_annotation(tag_levels = "a")
+n_frac <- nlevels(bin$data$frac_label)
+n_method <- nlevels(bin$data$method)
 
 ggsave(
   "figure-4.pdf",
-  figure,
-  width = 14,
-  height = 17,
+  bin,
+  width = max(12, 2.0 * n_frac),
+  height = 3.8 * n_method,
   limitsize = FALSE
 )

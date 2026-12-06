@@ -110,13 +110,20 @@ plot_concordance_scatter <- function(data, x_lab, y_lab, equal_axes = FALSE) {
       )
   }
 
-  p <- ggplot(data, aes(neg_log10_x, neg_log10_y)) +
-    geom_point(alpha = 0.45, size = 0.6, colour = "grey20") +
+  ct_cols <- cell_type_cols[names(cell_type_lookup)]
+  names(ct_cols) <- unname(cell_type_lookup)
+
+  p <- ggplot(data, aes(neg_log10_x, neg_log10_y, colour = cell_type_label)) +
+    geom_point(alpha = 0.45, size = 0.6) +
     geom_abline(slope = 1, intercept = 0, linetype = 2, linewidth = 0.4) +
+    scale_colour_manual(values = ct_cols, drop = TRUE) +
     facet_wrap(~cell_type_label, scales = "free") +
-    labs(x = x_lab, y = y_lab) +
+    labs(x = x_lab, y = y_lab, colour = "Cell type") +
     theme_jp() +
-    theme(axis.text = element_text(size = 13))
+    theme(
+      axis.text = element_text(size = 13),
+      legend.position = "none"
+    )
 
   if (equal_axes) {
     p <- p +

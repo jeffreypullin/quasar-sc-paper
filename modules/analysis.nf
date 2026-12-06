@@ -1,6 +1,7 @@
 
 process PLOT_POWER {
     publishDir "output", pattern: "*.pdf"
+    publishDir "output", pattern: "*.tsv"
     publishDir "output/rds", pattern: "*.rds"
 
     input: 
@@ -15,7 +16,8 @@ process PLOT_POWER {
         path("power-b-all-expression-comparison-plot.pdf"),
         path("power-lm-nb_glm-p_glmm_sc-lmm_sc-onek1k-plot.pdf"),
         path("power-lm-lm_cw-p_glmm_sc-onek1k-plot.pdf"),
-        path("power-p_glmm_sc-spa-vs-no-spa-onek1k-plot.pdf")
+        path("power-p_glmm_sc-spa-vs-no-spa-onek1k-plot.pdf"),
+        path("power-lm-nb-vs-sc-pglmm-improvement.tsv")
     path "power-saigeqtl-vs-quasar-example-celltypes-plot.rds", emit: figure2
     path "power-p_glmm_sc-vs-lmm_sc-all-celltypes-plot.rds", emit: pglmm_lmm
     path "power-lm-nb_glm-p_glmm_sc-lmm_sc-onek1k-plot.rds", emit: figure3
@@ -23,6 +25,24 @@ process PLOT_POWER {
     script:
     """
     plot-power.R "$pb_quasar_file" "$sc_quasar_file" "$saigeqtl_file"
+    """
+}
+
+process PLOT_NB_QUANT_RES {
+    publishDir "output", pattern: "*.pdf"
+    publishDir "output/rds", pattern: "*.rds"
+    label "high_mem"
+
+    input:
+        val pb_quasar_file
+        val perm_pb_quasar_file
+    output:
+        path("nb-quant-res-plot.pdf")
+        path("nb-quant-res-plot.rds"), emit: figure
+
+    script:
+    """
+    plot-nb-quant-res.R "$pb_quasar_file" "$perm_pb_quasar_file"
     """
 }
 
@@ -88,6 +108,7 @@ process PLOT_POWER_COVS {
 }
 
 process COMPUTE_CONVERGENCE {
+    conda "$projectDir/envs/r-tidy.yaml"
     label "nano"
     
     input: tuple val(info), val(region_file), val(variant_file), val(time_file), val(gene_properties_files), val(power_file)
@@ -169,17 +190,56 @@ process PLOT_PERM_CELL_FRAC {
     publishDir "output/rds", pattern: "*.rds"
 
     input:
-        val perm_sc_quasar_file
-        val perm_pb_quasar_file
+        tuple val(model), val(manifest), path(cells_per_indiv_file)
     output:
-        path("perm-cell-frac-lm-plot.pdf")
-        path("perm-cell-frac-p_glmm_sc-plot.pdf")
-        path("perm-cell-frac-lm-plot.rds")
-        path "perm-cell-frac-p_glmm_sc-plot.rds", emit: figure4
+        tuple val(model), path("perm-cell-frac-${model}-qq.tsv"), emit: qq
+        path "perm-cell-frac-${model}-plot.pdf"
+        path "perm-cell-frac-${model}-plot.rds"
 
     script:
     """
-    plot-perm-cell-frac.R $perm_sc_quasar_file $perm_pb_quasar_file
+    plot-perm-cell-frac.R ${model} ${manifest} ${cells_per_indiv_file}
+    """
+}
+
+process PLOT_PERM_CELL_FRAC_BIN {
+    label "nano"
+    publishDir "output", pattern: "*.pdf"
+    publishDir "output/rds", pattern: "*.rds"
+
+    input:
+        path qq_tsvs
+    output:
+        path "perm-cell-frac-B_IN-plot.pdf"
+        path "perm-cell-frac-B_IN-plot.rds", emit: figure4
+
+    script:
+    """
+    plot-perm-cell-frac.R bin ${qq_tsvs}
+    """
+}
+
+process PLOT_PERM_CELL_FRAC_BIN_NZ {
+    label "high_mem"
+    publishDir "output", pattern: "*.pdf"
+    publishDir "output/rds", pattern: "*.rds"
+
+    input:
+        path cells_per_indiv_file
+        val pb_manifest
+        val sc_manifest
+        val spa_manifest
+    output:
+        path "perm-cell-frac-B_IN-nz10-plot.pdf"
+        path "perm-cell-frac-B_IN-nz10-plot.rds", emit: figure4
+
+    script:
+    """
+    plot-perm-cell-frac-bin-nz.R \
+        $cells_per_indiv_file \
+        $pb_manifest \
+        $sc_manifest \
+        $spa_manifest
     """
 }
 
@@ -234,19 +294,21 @@ process PLOT_PERM_COUNT_FRAC {
 
 process PLOT_PERM_DONOR_SUBSAMPLE {
     label "high_mem"
-    publishDir "output"
+    publishDir "output", pattern: "*.pdf"
+    publishDir "output/rds", pattern: "*.rds"
 
     input:
         val perm_sc_quasar_file
         val perm_pb_quasar_file
-        val sc_quasar_file
         path cells_per_indiv_file
+        val perm_sc_quasar_spa_file
     output:
         path("perm-donor-subsample-plot.pdf")
+        path("perm-donor-subsample-plot.rds"), emit: figure
 
     script:
     """
-    plot-perm-donor-subsample.R $perm_sc_quasar_file $perm_pb_quasar_file $sc_quasar_file $cells_per_indiv_file
+    plot-perm-donor-subsample.R $perm_sc_quasar_file $perm_pb_quasar_file $cells_per_indiv_file $perm_sc_quasar_spa_file
     """
 }
 
@@ -270,15 +332,17 @@ process PLOT_PROP_N_CELLS {
     label "high_mem"
 
     input:
-        val perm_sc_quasar_file
+        val perm_pb_quasar_file
         path cells_per_indiv_file
     output:
         tuple path("prop-n-cells-plot.pdf"), path("prop-n-cells.tsv")
         path "prop-n-cells-plot.rds", emit: figure4
+        tuple path("prop-n-cells-nz10-plot.pdf"), path("prop-n-cells-nz10.tsv")
+        path "prop-n-cells-nz10-plot.rds"
 
     script:
     """
-    plot-prop-n-cells.R $perm_sc_quasar_file $cells_per_indiv_file
+    plot-prop-n-cells.R $perm_pb_quasar_file $cells_per_indiv_file
     """
 }
 
@@ -315,7 +379,9 @@ process PLOT_PERM_GWAS {
     input: 
       val perm_gwas_sc_quasar_file
       val perm_gwas_pb_quasar_file
-    output: path("perm-gwas-overall-plot.pdf")
+    output:
+      tuple path("perm-gwas-overall-plot.pdf"), path("perm-gwas-overall-plot.tsv")
+      path "perm-gwas-overall-plot.rds", emit: trans_figure
     
     script:
     """
@@ -406,7 +472,8 @@ process PLOT_PERM_SC_ALL {
 
     input: path qq_rds_files
     output:
-        tuple path("perm-sc-all-int-plot.pdf"), path("perm-sc-all-main-plot.pdf")
+        tuple path("perm-sc-all-int-plot.pdf"),
+              path("perm-sc-all-main-plot.pdf")
         path "perm-sc-all-int-plot.rds", emit: figure5
 
     script:
@@ -449,7 +516,7 @@ process PLOT_GROUPED_SC_OUTPUT {
     """
 }
 
-process PLOT_GROUPED_VS_INT {
+process PLOT_QUASAR_VS_CASTIE {
     label "high_mem"
     publishDir "output", pattern: "*.{pdf,tsv}"
     publishDir "output/rds", pattern: "*.rds"
@@ -458,14 +525,47 @@ process PLOT_GROUPED_VS_INT {
         val sc_quasar_file
         val castie_file
     output:
-        tuple path("grouped-vs-int-scatter-plot.pdf"),
-              path("grouped-vs-int-b-all-pseudotime-upset-plot.pdf"),
-              path("grouped-vs-int-upset-genes.tsv")
-        path "grouped-vs-int-b-all-pseudotime-upset-plot.rds", emit: figure5
+        tuple path("quasar-vs-castie-scatter-plot.pdf"),
+              path("quasar-vs-castie-upset-plot.pdf"),
+              path("quasar-vs-castie-egenes.tsv")
+        path "quasar-vs-castie-upset-plot.rds", emit: figure5
 
     script:
     """
-    plot-grouped-vs-int.R $sc_quasar_file $castie_file
+    plot-quasar-vs-castie.R $sc_quasar_file $castie_file
+    """
+}
+
+process PLOT_QUASAR_VS_GROUPED {
+    label "high_mem"
+    publishDir "output", pattern: "*.{pdf,tsv}"
+
+    input: val sc_quasar_file
+    output:
+        tuple path("quasar-vs-grouped-scatter-plot.pdf"),
+              path("quasar-vs-grouped-upset-plot.pdf"),
+              path("quasar-vs-grouped-egenes.tsv")
+
+    script:
+    """
+    plot-quasar-vs-grouped.R $sc_quasar_file
+    """
+}
+
+process PLOT_QUASAR_VS_COARSEN {
+    label "high_mem"
+    publishDir "output", pattern: "*.{pdf,tsv}"
+
+    input: val sc_quasar_file
+    output:
+        tuple path("quasar-vs-coarsen.pdf"),
+              path("quasar-vs-coarsen-egenes.tsv"),
+              path("quasar-vs-coarsen-lead-snps.tsv"),
+              path("quasar-vs-coarsen-walltime.tsv")
+
+    script:
+    """
+    plot-quasar-vs-coarsen.R $sc_quasar_file
     """
 }
 
@@ -575,6 +675,18 @@ process PLOT_SC_INT_OUTPUT {
     """
 }
 
+process PLOT_SCT_COUNTS_EGENE_UPSET {
+    publishDir "output"
+
+    input: path hits
+    output: path("sct-counts-egene-upset.pdf")
+
+    script:
+    """
+    plot-sct-counts-egene-upset.R $hits
+    """
+}
+
 process PLOT_QUASAR_SC_INT_OUTPUT {
     label "high_mem"
     publishDir "output"
@@ -620,10 +732,68 @@ process PLOT_TRANS_QTL {
               path("trans-time-p_glmm_id-vs-sc-plot.pdf"),
               path("trans-time-p_glmm_id-vs-sc-plot.tsv"),
               path("trans-p_glmm_id-hits.tsv")
+        path "trans-discovery-counts-plot.rds", emit: trans_figure
 
     script:
     """
     plot-trans-qtl.R $pb_quasar_gwas_file $sc_quasar_gwas_file $annot_bed $gene_map
+    """
+}
+
+process PLOT_TRANS_FIGURE {
+    publishDir "output"
+
+    input:
+        path discovery_plot
+        path perm_plot
+        path forest_plot
+    output:
+        path "trans-overall-plot.pdf"
+
+    script:
+    """
+    plot-trans-figure.R "$discovery_plot" "$perm_plot" "$forest_plot"
+    """
+}
+
+process PLOT_CIITA_LOCUS {
+    publishDir "output"
+
+    input:
+        tuple path(region_files), path(ld_file)
+        path genes
+        path gtf
+    output:
+        tuple path("ciita-trans-forest-plot.pdf"),
+              path("ciita-trans-forest-plot.tsv"),
+              path("ciita-locus-zoom-plot.pdf")
+        path "ciita-trans-forest-plot.rds", emit: forest_plot
+        path "ciita-locus-zoom-plot.rds", emit: locus_plot
+
+    script:
+    """
+    plot-ciita-locus.R $genes $gtf "${params.ciita_region}" "${params.ciita_lead_snp}" $ld_file $region_files
+    """
+}
+
+process PLOT_IRF5_LOCUS {
+    publishDir "output"
+
+    input:
+        path pb_quasar_file
+        path sc_quasar_file
+        path gtf
+        path gwas_tsv
+        path bim
+        path ld_file
+    output:
+        tuple path("irf5-locus-zoom-plot.pdf"),
+              path("irf5-locus-zoom-plot.tsv")
+        path "irf5-locus-zoom-plot.rds", emit: locus_plot
+
+    script:
+    """
+    plot-irf5-locus.R $pb_quasar_file $sc_quasar_file $gtf $gwas_tsv $bim "${params.irf5_region}" "${params.irf5_lead_snp}" $ld_file
     """
 }
 
@@ -735,8 +905,39 @@ process PLOT_MAIN_VS_INT {
     """
 }
 
+process PLOT_SCPC_PERM {
+    publishDir "output"
+    label "high_mem"
+
+    input: val scpc_perm_file
+    output: path("scpc-perm-qq.pdf")
+
+    script:
+    """
+    plot-scpc-perm.R $scpc_perm_file
+    """
+}
+
+process PLOT_SCPC_INT_OUTPUT {
+    publishDir "output"
+    label "high_mem"
+
+    input:
+        val sc_quasar_file
+        path gene_map
+    output:
+        path("scpc-int-egenes.tsv")
+        path("scpc-int-egenes-plot.pdf")
+
+    script:
+    """
+    plot-scpc-int-output.R $sc_quasar_file $gene_map
+    """
+}
+
 process PLOT_CONTEXT_TIME {
     publishDir "output", pattern: "*.pdf"
+    publishDir "output", pattern: "*.tsv"
     publishDir "output/rds", pattern: "*.rds"
     label "high_mem"
 
@@ -746,6 +947,7 @@ process PLOT_CONTEXT_TIME {
     output:
         path("time-context-plot.pdf")
         path "time-context-plot.rds", emit: figure5
+        path("time-context-walltime.tsv")
 
     script:
     """
@@ -820,12 +1022,14 @@ process PLOT_FIGURE_3 {
     input:
         path power_plot
         path concordance_plot
+        path irf5_plot
+        path locus_plot
     output:
         path "figure-3.pdf"
 
     script:
     """
-    plot-figure-3.R "$power_plot" "$concordance_plot"
+    plot-figure-3.R "$power_plot" "$concordance_plot" "$irf5_plot" "$locus_plot"
     """
 }
 
@@ -833,14 +1037,29 @@ process PLOT_FIGURE_4 {
     publishDir "output"
 
     input:
-        path cell_frac_plot
-        path prop_n_cells_plot
+        path bin_plot
     output:
         path "figure-4.pdf"
 
     script:
     """
-    plot-figure-4.R "$cell_frac_plot" "$prop_n_cells_plot"
+    plot-figure-4.R "$bin_plot"
+    """
+}
+
+process PLOT_MAIN_INT_EGENE_VENN {
+    publishDir "output", pattern: "*.pdf"
+    publishDir "output/rds", pattern: "*.rds"
+    label "high_mem"
+
+    input: val sc_quasar_file
+    output:
+        path "main-int-egene-venn.pdf"
+        path "main-int-egene-venn.rds", emit: figure5
+
+    script:
+    """
+    plot-main-int-egene-venn.R $sc_quasar_file
     """
 }
 
@@ -850,13 +1069,13 @@ process PLOT_FIGURE_5 {
     input:
         path interaction_plot
         path time_plot
-        path upset_plot
+        path venn_plot
     output:
         path "figure-5.pdf"
 
     script:
     """
-    plot-figure-5.R "$interaction_plot" "$time_plot" "$upset_plot"
+    plot-figure-5.R "$interaction_plot" "$time_plot" "$venn_plot"
     """
 }
 
@@ -883,7 +1102,8 @@ process PLOT_TIME_QUASAR {
         val pb_quasar_file
         val sc_quasar_file
     output:
-        path "time-quasar-plot.pdf"
+        path "p_glmm-speed-all-celltypes-plot.pdf"
+        path "p_glmm-speed-all-celltypes-plot.tsv"
 
     script:
     """
@@ -903,6 +1123,23 @@ process PLOT_CONCORDANCE_UPSET {
     script:
     """
     plot-concordance-upset.R $pb_quasar_file $sc_quasar_file
+    """
+}
+
+process PLOT_ONEK1K_EGENE_UPSET {
+    label "high_mem"
+    publishDir "output"
+
+    input:
+        val pb_quasar_file
+        val sc_quasar_file
+    output:
+        path("onek1k-egene-lm-nb_glm-p_glmm_sc-upset-plot.pdf")
+        path("onek1k-lm-egenes-recovered-by-p_glmm_sc.tsv")
+
+    script:
+    """
+    plot-onek1k-egene-upset.R $pb_quasar_file $sc_quasar_file
     """
 }
 
@@ -993,8 +1230,7 @@ process PLOT_POWER_CELL_FRAC {
         val pb_quasar_file
         val sc_quasar_file
     output:
-        tuple path("power-cell-frac-counts-plot.pdf"),
-              path("power-cell-frac-recall-plot.pdf")
+        path("power-cell-frac-plot.pdf")
 
     script:
     """
@@ -1065,20 +1301,36 @@ process PLOT_POWER_COUNT_FRAC {
     """
 }
 
-process PLOT_POWER_INDIV_FRAC {
-    publishDir "output"
+process PLOT_POWER_DONOR_FRAC {
+    publishDir "output", pattern: "*.pdf"
+    publishDir "output/rds", pattern: "*.rds"
     label "high_mem"
 
     input:
         val pb_quasar_file
         val sc_quasar_file
     output:
-        tuple path("power-indiv-frac-counts-plot.pdf"),
-              path("power-indiv-frac-recall-plot.pdf")
+        path("power-donor-frac-plot.pdf")
+        path("power-donor-frac-plot.rds"), emit: figure
 
     script:
     """
-    plot-power-indiv-frac.R $pb_quasar_file $sc_quasar_file
+    plot-power-donor-frac.R $pb_quasar_file $sc_quasar_file
+    """
+}
+
+process PLOT_DONOR_FIGURE {
+    publishDir "output"
+
+    input:
+        path perm_plot
+        path power_plot
+    output:
+        path "donor-figure.pdf"
+
+    script:
+    """
+    plot-donor-figure.R $perm_plot $power_plot
     """
 }
 
@@ -1199,6 +1451,21 @@ process PLOT_GENE_FILTER_INTERSECTION {
     """
 }
 
+process SUMMARISE_CLUSTER_EXPRESSION {
+    publishDir "output"
+
+    input:
+        path gene_properties_file
+        path cluster_sizes
+    output:
+        path "cluster-expression-summary.tsv"
+
+    script:
+    """
+    summarise-cluster-expression.R "$gene_properties_file" "$cluster_sizes"
+    """
+}
+
 process CREATE_EXAMPLE_DATA {
     conda "$projectDir/envs/cli.yaml"
     publishDir "output"
@@ -1215,24 +1482,115 @@ process CREATE_EXAMPLE_DATA {
     """
 }
 
-process RUN_COLOC {
-    publishDir "output"
-    conda "$projectDir/envs/coloc.yaml"
-    label "high_mem"
-
+process EXTRACT_FINNGEN_HITS {
     input:
-        val pb_quasar_file
-        val sc_quasar_file
-        path annot_bed
         path finngen_dir
     output:
-        path("coloc-results.tsv")
-        path("coloc-summary.tsv")
-        path("coloc-summary.pdf")
+        path "finngen-gws-hits.tsv"
 
     script:
     """
-    run-coloc.R ${pb_quasar_file} ${sc_quasar_file} ${annot_bed} ${finngen_dir}
+    extract-finngen-hits.sh ${finngen_dir} finngen-gws-hits.tsv
+    """
+}
+
+process BUILD_FINNGEN_WINDOWS {
+    conda "$projectDir/envs/r-tidy.yaml"
+
+    input:
+        path finngen_dir
+        path hits_tsv
+    output:
+        path("finngen-windows-hg38.tsv"), emit: tsv
+        path("finngen-windows-hg38.bed"), emit: bed
+
+    script:
+    """
+    finngen-gws-windows.R ${finngen_dir} ${hits_tsv}
+    """
+}
+
+process TABIX_FINNGEN_WINDOWS {
+    conda "$projectDir/envs/htslib.yaml"
+
+    input:
+        path finngen_dir
+        path windows_tsv
+    output:
+        path "gwas-windows.tsv"
+
+    script:
+    """
+    tabix-finngen-windows.sh ${finngen_dir} ${windows_tsv} gwas-windows.tsv
+    """
+}
+
+process LIFT_OVER {
+    conda "$projectDir/envs/liftover.yaml"
+
+    input:
+        path bed
+        path chain
+    output:
+        path "lifted.bed"
+
+    script:
+    """
+    liftOver ${bed} ${chain} lifted.bed unmapped.bed
+    """
+}
+
+process SPLIT_GWAS_BY_PHENO {
+    input:
+        path gwas_tsv
+        path windows_tsv
+    output:
+        path "gwas-by-pheno/*.tsv"
+
+    script:
+    """
+    split-gwas-by-pheno.sh ${gwas_tsv} ${windows_tsv} gwas-by-pheno
+    """
+}
+
+process RUN_COLOC {
+    conda "$projectDir/envs/coloc.yaml"
+    label "coloc"
+    tag "${method} ${cell_type} ${phenocode}"
+
+    input:
+        tuple val(method), val(cell_type), val(phenocode), path(gwas_tsv),
+              path(pb_quasar_file), path(sc_quasar_file),
+              path(annot_bed), path(windows_tsv), path(lifted_bed)
+    output:
+        path "${method}-${cell_type}-${phenocode}-coloc.tsv"
+
+    script:
+    def out = "${method}-${cell_type}-${phenocode}-coloc.tsv"
+    """
+    run-coloc.R ${pb_quasar_file} ${sc_quasar_file} ${annot_bed} ${windows_tsv} ${lifted_bed} ${gwas_tsv} ${cell_type} ${method} ${phenocode} ${out}
+    """
+}
+
+process SUMMARISE_COLOC {
+    publishDir "output", pattern: "*.{pdf,tsv}"
+    publishDir "output/rds", pattern: "*.rds"
+    conda "$projectDir/envs/coloc.yaml"
+
+    input:
+        path results
+    output:
+        path "coloc-results.tsv"
+        path "coloc-summary.tsv"
+        path "coloc-summary.pdf"
+        path "coloc-upset-plot.pdf"
+        path "coloc-celltype-trait-heatmap.pdf"
+        path "coloc-overall.pdf"
+        path "coloc-upset-plot.rds", emit: figure3
+
+    script:
+    """
+    summarise-coloc.R ${results}
     """
 }
 

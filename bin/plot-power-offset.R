@@ -4,7 +4,6 @@ suppressPackageStartupMessages({
   library(dplyr)
   library(readr)
   library(ggplot2)
-  library(forcats)
   library(patchwork)
   library(tidyr)
   library(purrr)
@@ -21,9 +20,9 @@ offset_lookup <- c(
 )
 
 offset_col_lookup <- c(
-  "Per-cell depth (native)" = "#0077BB",
-  "Donor-flattened depth"   = "#EE7733",
-  "Constant depth"          = "#009988"
+  "Per-cell depth (native)" = "#004488",
+  "Donor-flattened depth"   = "#88CCEE",
+  "Constant depth"          = "#CCBB44"
 )
 
 comparison_lookup <- c(
@@ -59,7 +58,9 @@ p_variant <- variant_plot_data |>
   ggplot(aes(type, n_sig_variant, fill = type)) +
   geom_col() +
   scale_fill_manual(values = offset_col_lookup, drop = FALSE) +
-  facet_wrap(~cell_type_lookup[cell_type], ncol = 1, scales = "free_x") +
+  scale_y_continuous(
+    labels = scales::label_number(scale_cut = scales::cut_short_scale())
+  ) +
   labs(y = "Number of significant variants", x = "Offset", fill = "Offset") +
   coord_flip() +
   theme_jp_vgrid() +
@@ -69,7 +70,6 @@ p_gene <- gene_plot_data |>
   ggplot(aes(type, n_sig_gene, fill = type)) +
   geom_col() +
   scale_fill_manual(values = offset_col_lookup, drop = FALSE) +
-  facet_wrap(~cell_type_lookup[cell_type], ncol = 1, scales = "free_x") +
   labs(y = "Number of significant genes", x = "Offset", fill = "Offset") +
   coord_flip() +
   theme_jp_vgrid() +
@@ -95,8 +95,11 @@ p_scatter <- names(comparison_lookup) |>
       filter(comparison == spec) |>
       ggplot(aes(percell_score, alt_score)) +
       geom_abline(slope = 1, intercept = 0, colour = "#cbcbcb", linewidth = 1) +
-      geom_point(alpha = 0.3, size = 1.5) +
-      facet_wrap(~cell_type_lookup[cell_type], ncol = 1) +
+      geom_point(
+        colour = offset_col_lookup[[offset_lookup[[spec]]]],
+        alpha = 0.35,
+        size = 1.5
+      ) +
       labs(
         x = bquote(-log[10] ~ "p," ~ .(offset_lookup[["percell"]])),
         y = bquote(-log[10] ~ "p," ~ .(offset_lookup[[spec]]))
@@ -109,4 +112,4 @@ figure <- wrap_elements(full = p_variant + p_gene) /
   wrap_elements(full = p_scatter) +
   plot_annotation(tag_levels = "a")
 
-ggsave("power-offset-plot.pdf", figure, width = 16, height = 14)
+ggsave("power-offset-plot.pdf", figure, width = 14, height = 10)

@@ -22,19 +22,17 @@ qq_data <- map(commandArgs(trailingOnly = TRUE), \(f) {
 plot_qq <- function(data) {
   data |>
     mutate(
-      perm = recode(perm, Global = "Genotype"),
-      perm = factor(perm, levels = c("Genotype", "Interaction", "Within-sample")),
-      analysis = factor(analysis, levels = c("GxC", "Grouped"))
+      perm = recode(perm, Global = "Genotype", `Within-sample` = "Within-donor"),
+      perm = factor(perm, levels = c("Genotype", "Interaction", "Within-donor"))
     ) |>
     ggplot(aes(log_x_bin_mid, log_y_pvalue,
-               ymin = log_lower_ci, ymax = log_upper_ci,
-               colour = perm, fill = perm)) +
-    geom_point(alpha = 0.8) +
+               ymin = log_lower_ci, ymax = log_upper_ci)) +
+    geom_point(alpha = 0.8, colour = "#0072B2") +
     geom_abline(linetype = "dashed") +
-    geom_ribbon(linetype = 2, alpha = 0.1, colour = NA) +
-    facet_grid(
-      rows = vars(analysis),
-      cols = vars(perm),
+    geom_ribbon(linetype = 2, alpha = 0.1, colour = NA, fill = "#0072B2") +
+    facet_wrap(
+      vars(perm),
+      nrow = 1,
       labeller = labeller(perm = \(x) paste(x, "permutation"))
     ) +
     labs(
@@ -45,19 +43,25 @@ plot_qq <- function(data) {
     theme(legend.position = "none")
 }
 
-int_p <- plot_qq(map_dfr(qq_data, "int"))
+save_qq <- function(data, pdf, rds = NULL) {
+  p <- plot_qq(data)
+  ggsave(pdf, p, width = 12, height = 4.5)
+  if (!is.null(rds)) {
+    saveRDS(p, rds)
+  }
+}
 
-ggsave(
+int_data <- map_dfr(qq_data, "int") |>
+  mutate(analysis = as.character(analysis))
+main_data <- map_dfr(qq_data, "main") |>
+  mutate(analysis = as.character(analysis))
+
+save_qq(
+  filter(int_data, analysis == "GxC"),
   "perm-sc-all-int-plot.pdf",
-  int_p,
-  width = 12,
-  height = 8
+  "perm-sc-all-int-plot.rds"
 )
-saveRDS(int_p, "perm-sc-all-int-plot.rds")
-
-ggsave(
-  "perm-sc-all-main-plot.pdf",
-  plot_qq(map_dfr(qq_data, "main")),
-  width = 12,
-  height = 8
+save_qq(
+  filter(main_data, analysis == "GxC"),
+  "perm-sc-all-main-plot.pdf"
 )

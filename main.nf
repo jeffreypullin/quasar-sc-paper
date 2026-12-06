@@ -22,8 +22,9 @@ include { COLLATE_SAIGEQTL_INPUT ; SAIGE_SUBSET_BED ; EXTRACT_GENES ;
           RUN_SAIGEQTL ; CONCAT_SAIGEQTL_TSVS ; COMPUTE_SAIGEQTL_POWER } from './modules/saige-qtl'
 include { COLLATE_CASTIE_INPUT ; RUN_CASTIE ; CONCAT_CASTIE_TSVS } from './modules/castie'
 include { COMBINE_PB_COVS ; COMBINE_SC_COVS ; FILTER_COVS ;
-          ANNOTATE_PHENO ; RUN_QUASAR_PB ; RUN_QUASAR_PB_LM_CW ; RUN_QUASAR_SC ; 
+          ANNOTATE_PHENO ; RUN_QUASAR_PB ; RUN_QUASAR_PB_NB_NO_QUANT ; RUN_QUASAR_PB_LM_CW ; RUN_QUASAR_SC ; 
           RUN_QUASAR_SC_GWAS ; RUN_QUASAR_PB_GWAS ;
+          RUN_QUASAR_PB_REGION ; COMPUTE_REGION_LD ;
           RUN_QUASAR_SC_OFFSET ; 
           RUN_QUASAR_GWAS as RUN_PC_GWAS ;
           RUN_QUASAR_SC_PC_GWAS as RUN_PC_SC_GWAS } from './modules/quasar'
@@ -35,13 +36,16 @@ include { COMPUTE_QUASAR_POWER as COMPUTE_QUASAR_POWER_SC } from './modules/quas
 include { COMPUTE_QUASAR_POWER as COMPUTE_QUASAR_POWER_PB } from './modules/quasar'
 include { COMPUTE_QUASAR_POWER as COMPUTE_QUASAR_POWER_SC_OFFSET } from './modules/quasar'
 include { RUN_QUASAR_PB as RUN_QUASAR_PB_PERM } from './modules/quasar'
+include { RUN_QUASAR_PB_NB_NO_QUANT as RUN_QUASAR_PB_NB_NO_QUANT_PERM } from './modules/quasar'
 include { RUN_QUASAR_PB_LM_CW as RUN_QUASAR_PB_LM_CW_PERM } from './modules/quasar'
-include { RUN_QUASAR_SC_GENO_PERM } from './modules/quasar'
+include { RUN_QUASAR_SC as RUN_QUASAR_SC_PERM } from './modules/quasar'
 include { RUN_QUASAR_PB_GWAS as RUN_QUASAR_PB_GWAS_PERM } from './modules/quasar'
 include { RUN_QUASAR_SC_GWAS as RUN_QUASAR_SC_GWAS_PERM } from './modules/quasar'
 include { PERMUTE_BED as PERMUTE_BED_GWAS ;
-          PERMUTE_BED as PERMUTE_BED_PB } from './modules/permute'
-include { COMPUTE_GENE_PROPERTIES ; COMPUTE_GENE_FILTER_STATS ; PLOT_SLINGSHOT } from './modules/analysis'
+          PERMUTE_BED as PERMUTE_BED_PB ;
+          PERMUTE_BED as PERMUTE_BED_SC } from './modules/permute'
+include { COMPUTE_GENE_PROPERTIES ; COMPUTE_GENE_FILTER_STATS ; PLOT_SLINGSHOT ;
+          PLOT_POWER_QUASAR } from './modules/analysis'
 include { COMPUTE_CONVERGENCE as COMPUTE_CONVERGENCE_PB } from './modules/analysis'
 include { COMPUTE_CONVERGENCE as COMPUTE_CONVERGENCE_SC } from './modules/analysis'
 include {
@@ -61,6 +65,7 @@ include { RUN_PLOTS } from './workflows/plotting'
 include { PT_SEEDS } from './workflows/pt_seeds'
 include { CYTOIMMGEN_QTL } from './workflows/cytoimmgen'
 include { PERM_INTERACTIONS } from './workflows/perm_interactions'
+include { COARSEN_INTERACTION } from './workflows/coarsen_interaction'
 
 workflow {
 
@@ -104,7 +109,7 @@ workflow {
     def is_joint_both_frac = { info -> info.joint_both_frac == true }
     def is_starcat_int_cov = { int_cov -> int_cov != null && int_cov.toString().startsWith("starcat_") }
     def is_int_sc_cov = { int_cov ->
-        int_cov == "none" || int_cov == "pseudotime" || is_starcat_int_cov(int_cov)
+        int_cov == "none" || int_cov == "pseudotime" || int_cov == "scpc_all" || is_starcat_int_cov(int_cov)
     }
 
     // Per-dataset h5ad sources tagged with the dataset name: tuple(dataset, h5ad).
@@ -236,7 +241,13 @@ workflow {
     ids = EXTRACT_INDIV_IDS(
         ds_meta.filter { dataset, _ -> dataset != 'tremor' && !is_randolph_dataset(dataset) }
     )
-    cluster_sizes = COMPUTE_CLUSTER_SIZES(ds_meta.filter { dataset, _ -> dataset == 'onek1k' })
+    // OneK1K, Tremor, and each Randolph condition. OneK1K is split back out
+    // below: the min_n_cells donor filter reads only that cells-per-individual table.
+    cluster_sizes = COMPUTE_CLUSTER_SIZES(
+        ds_meta.filter { dataset, _ ->
+            dataset == 'onek1k' || dataset == 'tremor' || is_randolph_dataset(dataset)
+        }
+    )
 
     dataset_qc = SUMMARISE_DATASET_QC(ds_meta)
     filt_vcf_files = FILTER_VCF(
@@ -302,7 +313,7 @@ workflow {
                 if (name != "tremor" && info.cell_type in dcfg.subsample_cell_types) {
                     combos += cell_fracs.collect { f -> info + [cell_frac: f, indiv_frac: 1.0d, count_frac: 1.0d] }
                     if (info.cell_type in dcfg.indiv_frac_cell_types) {
-                        def indiv_fracs = [0.05d, 0.1d, 0.25d, 0.5d, 1.0d]
+                        def indiv_fracs = [0.1d, 0.25d, 0.5d, 1.0d]
                         combos += indiv_fracs.collect { f -> info + [cell_frac: 1.0d, indiv_frac: f, count_frac: 1.0d] }
                         // Joint cell × individual grid for CD4_NC power heatmap.
                         combos += joint_fracs.collectMany { cf ->
@@ -373,6 +384,7 @@ workflow {
     // min_n_cells combos that leave fewer than params.min_donors donors are recorded
     // and not run. nDonorsAfterSelection reads the OneK1K cells-per-individual table.
     cluster_sizes
+        .filter { dataset, _sizes, _cells_per_indiv -> dataset == 'onek1k' }
         .multiMap { dataset, sizes, cells_per_indiv ->
             plots: tuple(dataset, sizes, cells_per_indiv)
             cells: cells_per_indiv
@@ -460,8 +472,6 @@ workflow {
             .filter { _sc_type, info, _pheno ->
                 info.cell_type == "B_all" && info.is_full_data
             }
-            // TEMP: GWAS-only run.
-            .filter { false }
             .map { _sc_type, info, pheno -> tuple(info.dataset, info, pheno) }
             .combine(ds_meta, by: 0)
             .map { _dataset, info, pheno, h5ad -> tuple(info, pheno, h5ad) }
@@ -512,8 +522,6 @@ workflow {
 
     slingshot_input = cell_infos
         .filter { it.cell_type == "B_all" }
-        // TEMP: GWAS-only run.
-        .filter { false }
         .map { info -> tuple(info.dataset, info) }
         .combine(ds_meta, by: 0)
         .map { dataset, info, scf -> tuple(info, scf) }
@@ -549,8 +557,6 @@ workflow {
     saige_subset_bed = SAIGE_SUBSET_BED(all_bed)
     saigeqtl_input = sc_input
         .filter { it[0].is_full_data && it[0].cell_type in ["Plasma", "B_IN", "CD4_NC"] }
-        // TEMP: GWAS-only run.
-        .filter { false }
         .map { info, sc_counts_file, pb_covs_file, geno_pcs_file ->
             tuple(info.dataset, info, sc_counts_file, pb_covs_file, geno_pcs_file)
         }
@@ -699,9 +705,23 @@ workflow {
         }
     pb_quasar_input = pb_quasar_branched.other.mix(pb_quasar_tmm)
 
-    // TEMP: GWAS-only run.
-    pb_quasar = RUN_QUASAR_PB(pb_quasar_input.filter { Utils.keepPbQuasarTemp(it[0]) }.filter { false })
-        .mix(RUN_QUASAR_PB_LM_CW(pb_lm_cw_input.filter { false }))
+    // NB-GLM without quantile residuals on the three example cell types.
+    pb_nb_no_quant_input = pb_quasar_input
+        .filter {
+            it[0].dataset == "onek1k"
+                && it[0].model == "nb_glm"
+                && it[0].pb_type == "counts"
+                && it[0].is_full_data
+                && it[0].int_cov == "none"
+                && it[0].cell_type in ["Plasma", "B_IN", "CD4_NC"]
+        }
+        .map { info, pheno, covs, bed, grm ->
+            tuple(info + [model: "nb_glm_no_quant"], pheno, covs, bed, grm)
+        }
+
+    pb_quasar = RUN_QUASAR_PB(pb_quasar_input.filter { Utils.keepPbQuasarTemp(it[0]) })
+        .mix(RUN_QUASAR_PB_LM_CW(pb_lm_cw_input))
+        .mix(RUN_QUASAR_PB_NB_NO_QUANT(pb_nb_no_quant_input))
     pb_quasar = Utils.attachGeneProperties(pb_quasar, gene_properties)
 
     pb_quasar = COMPUTE_QUASAR_POWER_PB(pb_quasar)
@@ -827,16 +847,24 @@ workflow {
     base_cov_specs = Channel.of("bulk_pca", "sc_pca", "mean_sc_pca", "bulk_pca+pct_mito", "bulk_pca+cell_cycle")
     int_cov_specs = Channel.fromList([
         ["B_all", "bulk_pca+pseudotime"],
+        ["B_all", "bulk_pca+scpc_all"],
         ["T_all", "bulk_pca+starcat_all"],
         ["T_all", "bulk_pca+starcat_CD4_Naive"],
     ])
     int_cov_for_cov_spec = [
         "bulk_pca+pseudotime": "pseudotime",
+        "bulk_pca+scpc_all": "scpc_all",
         "bulk_pca+starcat_all": "starcat_all",
         "bulk_pca+starcat_CD4_Naive": "starcat_CD4_Naive",
     ]
     def interaction_cov_for_int_cov = { int_cov ->
-        int_cov == "starcat_all" ? starcat_cov_names.join(",") : int_cov
+        if (int_cov == "starcat_all") {
+            return starcat_cov_names.join(",")
+        }
+        if (int_cov == "scpc_all") {
+            return (1..5).collect { "scPC_${it}" }.join(",")
+        }
+        int_cov
     }
     base_cov_pairs = sc_covs_combined.combine(base_cov_specs)
     int_cov_pairs = sc_covs_combined
@@ -847,25 +875,24 @@ workflow {
 
     gene_map = EXTRACT_GENE_MAP(ds_meta.filter { dataset, _h5ad -> dataset == "onek1k" })
 
-    // TEMP: GWAS-only run.
-    // PT_SEEDS(
-    //     slingshot_adata,
-    //     sc_expr_covs,
-    //     pb_expr_covs,
-    //     geno_pcs,
-    //     sc_counts,
-    //     anno_bed,
-    //     bed_files,
-    //     sc_covs,
-    //     gene_map
-    // )
+    // Extra PHATE seeds (1–5) for the OneK1K B_all pseudotime interaction
+    // and the K = 5 grouped fit. The published trajectory stays on seed 20261013.
+    PT_SEEDS(
+        slingshot_adata,
+        sc_expr_covs,
+        pb_expr_covs,
+        geno_pcs,
+        sc_counts,
+        anno_bed,
+        bed_files,
+        sc_covs,
+        gene_map
+    )
 
     // CASTIE on OneK1K B_all counts and SCT counts with the pseudotime interaction,
     // using the same filtered covariate file as the matching single-cell P-GLMM run.
     castie_pheno = sc_counts.mix(sc_sct_counts)
         .filter { it[1].dataset == "onek1k" && it[1].is_full_data && it[1].cell_type == "B_all" }
-        // TEMP: GWAS-only run.
-        .filter { false }
         .map { data_type, info, pheno_file -> tuple(info, data_type, pheno_file) }
     castie_covs = sc_covs.filter { info, cov_spec, _covs ->
         info.dataset == "onek1k" &&
@@ -909,6 +936,16 @@ workflow {
         .combine(saige_subset_bed, by: 0)
         .map { dataset, info, input, bed, annot, gene_file, subset_bed ->
             tuple(info, input, bed, annot, gene_file, subset_bed)
+        }
+        // These two tasks did not finish (chr14 counts genes-38 timed out;
+        // chr12 sct_counts genes-11 was cancelled with no output).
+        .filter { info, _input, _bed, _annot, gene_file, _subset_bed ->
+            def name = gene_file.toString().tokenize('/').last()
+            def key = "${info.data_type}:${name}".toString()
+            !(key in [
+                "counts:onek1k-B_all-chr14-genes-38.txt",
+                "sct_counts:onek1k-B_all-chr12-genes-11.txt",
+            ])
         }
 
     castie_output = RUN_CASTIE(castie_run_input)
@@ -1001,13 +1038,11 @@ workflow {
         }
 
     def allow_grouped_int_cov = { int_cov ->
-        int_cov != "none" && (!is_starcat_int_cov(int_cov) || int_cov == "starcat_CD4_Naive")
+        int_cov != "none" && int_cov != "scpc_all" && (!is_starcat_int_cov(int_cov) || int_cov == "starcat_CD4_Naive")
     }
     sc_binned_groups = COMPUTE_CELL_GROUPS(
         sc_input_by_mode.binned
             .filter { allow_grouped_int_cov(it[0].int_cov) }
-            // TEMP: GWAS-only run.
-            .filter { false }
             .map { info, sc_pheno, covs, anno, plink -> tuple(info, covs) }
     )
     // Binned runs fit donor-level bulk_pca covariates only; the binning variable just defines the groups.
@@ -1043,23 +1078,25 @@ workflow {
                || (it[0].k == "none"
                    && it[0].cell_type == "B_all"
                    && it[0].int_cov in ["none", "pseudotime"]) }
+        .filter { it[0].int_cov != "scpc_all"
+               || (it[0].model == "p_glmm_sc" && it[0].data_type == "counts") }
         .filter { Utils.keepScQuasarScale(it[0]) }
 
     sc_quasar_observed_input = sc_quasar_input_full
         .filter { Utils.keepScQuasarTemp(it[0]) }
-        // TEMP: GWAS-only run.
-        .filter { false }
         .flatMap { row ->
             def info = row[0]
-            def ablate_ncells = info.model == "p_glmm_sc"
+            def ablate_base = info.model == "p_glmm_sc"
                 && info.data_type == "counts"
                 && info.cov_spec == "bulk_pca"
                 && info.k == "none"
                 && info.int_cov == "none"
                 && info.dataset == "onek1k"
                 && !(info.cell_type in ["B_all", "T_all"])
-                && (info.is_full_data || Utils.isCellFracSeries(info))
-            def ablate_spa = ablate_ncells && info.is_full_data
+            def ablate_ncells = ablate_base && (info.is_full_data || Utils.isCellFracSeries(info))
+            def ablate_spa = ablate_base && (
+                info.is_full_data || Utils.isCellFracSeries(info) || Utils.isDonorSubsampleSeries(info)
+            )
             def rows = [row]
             if (ablate_ncells) rows << [info + [ablate: "donor-totals"]] + row.drop(1)
             if (ablate_spa) rows << [info + [ablate: "spa"]] + row.drop(1)
@@ -1067,6 +1104,7 @@ workflow {
         }
 
     sc_quasar = RUN_QUASAR_SC(sc_quasar_observed_input)
+        .mix(COARSEN_INTERACTION(sc_quasar_input_full).sc_quasar_coarsen)
     sc_quasar = Utils.attachGeneProperties(sc_quasar, gene_properties)
 
     sc_quasar = COMPUTE_QUASAR_POWER_SC(sc_quasar)
@@ -1078,8 +1116,6 @@ workflow {
     sc_offset_base = sc_counts
         .map { sc_type, info, sc_pheno_file -> tuple(info, sc_pheno_file) }
         .filter { it[0].dataset == "onek1k" && it[0].cell_type == "CD4_NC" && it[0].is_full_data }
-        // TEMP: GWAS-only run.
-        .filter { false }
 
     sc_offset_files = COMPUTE_SC_OFFSETS(sc_offset_base)
         .flatMap { info, percell, donorflat, constant ->
@@ -1129,7 +1165,7 @@ workflow {
 
     sc_quasar_gwas = RUN_QUASAR_SC_GWAS(sc_quasar_gwas_input)
 
-    // p_glmm_id and LM on the three example cell types. Mode stays gwas;
+    // p_glmm_id and LM on Plasma, B_IN, and CD4_NC. Mode stays gwas;
     // trans effects are defined from these files afterwards.
     pb_quasar_gwas_input = pb_quasar_input
         .filter { it[0].dataset == "onek1k" && it[0].is_full_data && it[0].int_cov == "none" }
@@ -1145,7 +1181,39 @@ workflow {
 
     pb_quasar_gwas = RUN_QUASAR_PB_GWAS(pb_quasar_gwas_input)
 
-    // Genotype permutation analysis. One quasar run writes every replicate.
+    // CIITA trans-eQTL locus. p_glmm_id on Plasma, B_IN, and CD4_NC, testing only
+    // the variants in params.ciita_region, for the genes in the table.
+    // CIITA itself is only tested in B_IN: it is filtered out of the Plasma and
+    // CD4_NC phenotypes.
+    def ciita_genes = file("${projectDir}/resources/ciita-region-genes.tsv")
+        .readLines()
+        .drop(1)
+        .collect { it.split("\t") }
+    def ciita_gene_ids = ciita_genes.collect { it[0] }.join(",")
+    def ciita_trans_gene_ids = ciita_genes.findAll { it[1] != "CIITA" }.collect { it[0] }.join(",")
+    def ciita_chr = "chr" + params.ciita_region.split(":")[0]
+    def ciita_input = pb_quasar_input
+        .filter { it[0].dataset == "onek1k" && it[0].is_full_data && it[0].int_cov == "none" }
+        .filter { it[0].cell_type in ["Plasma", "B_IN", "CD4_NC"] }
+        .filter { it[0].model == "p_glmm_id" && it[0].pb_type == "counts" }
+        .filter { it[0].chr == ciita_chr }
+    def ciita_region_files = RUN_QUASAR_PB_REGION(
+        ciita_input.map { info, pheno, covs, bed, grm ->
+            tuple(info, pheno, covs, bed, info.cell_type == "B_IN" ? ciita_gene_ids : ciita_trans_gene_ids)
+        },
+        params.ciita_region
+    )
+    def ciita_ld = COMPUTE_REGION_LD(
+        ciita_input.map { info, pheno, covs, bed, grm -> bed }.first(),
+        params.ciita_region,
+        params.ciita_lead_snp
+    )
+    // combine() flattens the collected list, so regroup as (region files, LD file).
+    def ciita_region_input = ciita_region_files.collect()
+        .combine(ciita_ld)
+        .map { items -> tuple(items.init(), items.last()) }
+
+    // Genotype permutation analysis. Cell-fraction nulls use an external FAM shuffle.
     perm_sc_quasar_input = sc_quasar_input_full
       .filter( {it[0].data_type != "sct_counts"} )
       .filter { it[0].cov_spec in ["bulk_pca", "tqtl"] || int_cov_for_cov_spec.containsKey(it[0].cov_spec) }
@@ -1154,46 +1222,75 @@ workflow {
       .filter { Utils.keepScPermTemp(it[0]) || Utils.keepScIntPermTemp(it[0]) }
       // No permutations on the CD4_NC joint cell × individual grid (keep full data only).
       .filter( { !is_joint_both_frac(it[0]) || it[0].is_full_data } )
-      // Repeat the p_glmm_sc cell-fraction series with the saddlepoint approximation ablated.
-      .flatMap { row ->
-          def info = row[0]
-          def ablate_spa = info.dataset == "onek1k"
-              && info.model == "p_glmm_sc"
-              && info.data_type == "counts"
-              && info.cov_spec == "bulk_pca"
-              && info.k == "none"
-              && info.int_cov == "none"
-              && Utils.isCellFracSeries(info)
-          ablate_spa
-              ? [row, [info + [ablate: "spa"]] + row.drop(1)]
-              : [row]
-      }
 
-    perm_sc_quasar = RUN_QUASAR_SC_GENO_PERM(perm_sc_quasar_input)
-        .flatMap { info, regions, variants, time_file ->
-            def as_list = { files ->
-                files instanceof Collection ? files.toList() : [files]
+    // p_glmm_sc cell-fraction series, the CD4_NC donor-fraction series, full-data
+    // p_glmm_sc on each OneK1K cluster, the continuous B_all pseudotime
+    // interaction, and Randolph full-data p_glmm_sc on each cluster. Ten
+    // external FAM permutations per chromosome, then one QuASAR run each.
+    // Cell- and donor-fraction series also get an SPA-ablated copy so the
+    // no-SPA null QQ is populated.
+    rep_bed_files_sc = bed_files
+      .combine(channel.of(1..10))
+      .filter { it[0] == "onek1k" || is_randolph_dataset(it[0]) }
+    permute_bed_files_sc = PERMUTE_BED_SC(rep_bed_files_sc)
+
+    perm_sc_quasar = RUN_QUASAR_SC_PERM(
+        perm_sc_quasar_input.flatMap { info, sc_pheno, covs, anno, bed, cg ->
+            def subsample = info.dataset == "onek1k"
+                && info.model == "p_glmm_sc"
+                && info.data_type == "counts"
+                && info.cov_spec == "bulk_pca"
+                && info.k == "none"
+                && info.int_cov == "none"
+                && !info.ablate
+                && (Utils.isCellFracSeries(info) || Utils.isDonorSubsampleSeries(info))
+            def interaction = info.model == "p_glmm_sc"
+                && info.data_type == "counts"
+                && info.k == "none"
+                && Utils.keepScIntPermTemp(info)
+            def randolph_glmm = is_randolph_dataset(info.dataset)
+                && info.model == "p_glmm_sc"
+                && info.data_type == "counts"
+                && info.cov_spec == "bulk_pca"
+                && info.k == "none"
+                && info.int_cov == "none"
+                && info.is_full_data
+                && !info.ablate
+            // Discovery full data for every OneK1K cluster. B_all stays on the
+            // pseudotime interaction null above, not this main-effect panel.
+            def onek1k_clusters = info.dataset == "onek1k"
+                && !(info.cell_type in ["B_all", "T_all"])
+                && info.model == "p_glmm_sc"
+                && info.data_type == "counts"
+                && info.cov_spec == "bulk_pca"
+                && info.k == "none"
+                && info.int_cov == "none"
+                && info.is_full_data
+                && !info.ablate
+            def rows = []
+            if (subsample || interaction || randolph_glmm || onek1k_clusters) {
+                rows << tuple(info, sc_pheno, covs, anno, bed, cg)
             }
-            def perm_num = { path ->
-                def matcher = path.name =~ /_perm_(\d+)\.txt\.gz$/
-                matcher.find() ? matcher.group(1).toInteger() : 0
+            if (subsample) {
+                rows << tuple(info + [ablate: "spa"], sc_pheno, covs, anno, bed, cg)
             }
-            def region_files = as_list(regions).sort { perm_num(it) }
-            def variant_files = as_list(variants).sort { perm_num(it) }
-            [region_files, variant_files].transpose().collect { region_file, variant_file ->
-                [info, region_file, variant_file, time_file]
-            }
+            rows
         }
+        .map { info, sc_pheno, covs, anno, bed, cg ->
+            tuple(info.dataset, info.chr, info, sc_pheno, covs, anno, bed, cg)
+        }
+        .combine(permute_bed_files_sc, by: [0, 1])
+        .map { _dataset, _chr, info, sc_pheno, covs, anno, _bed, cg, perm_bed ->
+            tuple(info, sc_pheno, covs, anno, perm_bed, cg)
+        }
+    )
     perm_sc_quasar_filt = FILTER_VARIANTS_SC(Utils.combineWithPrunedSnps(perm_sc_quasar, pruned_snps))
     perm_sc_quasar_filt = Utils.attachGeneProperties(perm_sc_quasar_filt, gene_properties)
 
     rep_bed_files_pb = bed_files
-      .combine(channel.of(1..5))
-      // PB lm permutations run on Tremor full data and the OneK1K
-      // cell-downsampling series.
-      .filter { it[0] in ["tremor", "onek1k"] }
-      // TEMP: GWAS-only run.
-      .filter { false }
+      .combine(channel.of(1..10))
+      // OneK1K beds for the pseudobulk-lm cell-fraction permutations.
+      .filter { it[0] == "onek1k" }
     permute_bed_files_pb = PERMUTE_BED_PB(rep_bed_files_pb)
 
     perm_pb_quasar_input = pb_quasar_input
@@ -1201,8 +1298,12 @@ workflow {
       .filter { it[0].int_cov == "none" }
       .filter { !(it[0].cell_type in ["B_all", "T_all"]) }
       .filter { Utils.keepPbPermTemp(it[0]) }
-      // TEMP: GWAS-only run.
-      .filter { false }
+      // OneK1K pseudobulk-lm cell-fraction series and the CD4_NC donor-fraction series.
+      .filter {
+          it[0].dataset == "onek1k" && (
+              Utils.isCellFracSeries(it[0]) || Utils.isDonorSubsampleSeries(it[0])
+          )
+      }
       .filter {
           it[0].dataset == "onek1k"
               || it[0].dataset == "tremor"
@@ -1241,8 +1342,37 @@ workflow {
           tuple(info, pheno, covs, perm_bed, n_cells)
       }
 
-    perm_pb_quasar = RUN_QUASAR_PB_PERM(perm_pb_quasar_input)
+    // Full-data NB-GLM genotype perms on the three example cell types, with and
+    // without quantile residuals (for the calibration panel).
+    perm_pb_nb_base = pb_quasar_input
+      .filter {
+          it[0].dataset == "onek1k"
+              && it[0].model == "nb_glm"
+              && it[0].pb_type == "counts"
+              && it[0].is_full_data
+              && it[0].int_cov == "none"
+              && it[0].cell_type in ["Plasma", "B_IN", "CD4_NC"]
+      }
+    perm_pb_nb_quant_input = perm_pb_nb_base
+      .map { info, pheno, covs, bed, grm ->
+          tuple(info.dataset, info.chr, info, pheno, covs, bed, grm)
+      }
+      .combine(permute_bed_files_pb, by: [0, 1])
+      .map { _dataset, _chr, info, pheno, covs, _bed, grm, perm_bed ->
+          tuple(info, pheno, covs, perm_bed, grm)
+      }
+    perm_pb_nb_no_quant_input = perm_pb_nb_base
+      .map { info, pheno, covs, bed, grm ->
+          tuple(info.dataset, info.chr, info + [model: "nb_glm_no_quant"], pheno, covs, bed, grm)
+      }
+      .combine(permute_bed_files_pb, by: [0, 1])
+      .map { _dataset, _chr, info, pheno, covs, _bed, grm, perm_bed ->
+          tuple(info, pheno, covs, perm_bed, grm)
+      }
+
+    perm_pb_quasar = RUN_QUASAR_PB_PERM(perm_pb_quasar_input.mix(perm_pb_nb_quant_input))
         .mix(RUN_QUASAR_PB_LM_CW_PERM(perm_pb_lm_cw_input))
+        .mix(RUN_QUASAR_PB_NB_NO_QUANT_PERM(perm_pb_nb_no_quant_input))
     perm_pb_quasar_filt = FILTER_VARIANTS_PB(Utils.combineWithPrunedSnps(perm_pb_quasar, pruned_snps))
     perm_pb_quasar_filt = Utils.attachGeneProperties(perm_pb_quasar_filt, gene_properties)
 
@@ -1305,10 +1435,15 @@ workflow {
     perm_int_sc_quasar_filt = perm_int.perm_int_sc_quasar_filt
     perm_int_sc_quasar_within_filt = perm_int.perm_int_sc_quasar_within_filt
     perm_int_sc_quasar_logcount_filt = perm_int.perm_int_sc_quasar_logcount_filt
+    perm_scpc_geno_filt = perm_int.perm_scpc_geno_filt
+    perm_scpc_cov_filt = perm_int.perm_scpc_cov_filt
 
     // Paper manifests / plots stay on the CSD3 datasets. Cytoimmgen publishes
     // QuASAR outputs via RUN_QUASAR_SC_CYTOIMMGEN and skips this block.
+    // A Randolph-only run keeps the manifests and the PB-LM vs p_glmm_sc power
+    // plot, and skips the OneK1K figure processes.
     def wants_paper_plots = active_datasets.any { it != "cytoimmgen" }
+    def randolph_only = active_datasets.every { it == "randolph" }
     if (wants_paper_plots) {
         COLLECT_MANIFESTS(
             gene_properties,
@@ -1329,9 +1464,17 @@ workflow {
             perm_int_sc_quasar_logcount_filt,
             perm_sc_quasar_filt,
             perm_pb_quasar_filt,
-            skipped_combos
+            skipped_combos,
+            perm_scpc_geno_filt,
+            perm_scpc_cov_filt
         )
 
+        if (randolph_only) {
+            PLOT_POWER_QUASAR(
+                COLLECT_MANIFESTS.out.pb_quasar_file,
+                COLLECT_MANIFESTS.out.sc_quasar_file
+            )
+        } else {
         RUN_PLOTS(
             COLLECT_MANIFESTS.out.gene_properties_file,
             COLLECT_MANIFESTS.out.pb_quasar_file,
@@ -1349,6 +1492,7 @@ workflow {
             COLLECT_MANIFESTS.out.sc_quasar_perm_int_within_file,
             COLLECT_MANIFESTS.out.sc_quasar_perm_int_logcount_file,
             COLLECT_MANIFESTS.out.perm_sc_quasar_file,
+            COLLECT_MANIFESTS.out.perm_sc_quasar_spa_file,
             COLLECT_MANIFESTS.out.perm_pb_quasar_file,
             COLLECT_MANIFESTS.out.skipped_combos_file,
             saigeqtl_file,
@@ -1364,7 +1508,10 @@ workflow {
             gene_filter_stats,
             anno_bed
                 .filter { dataset, _bed -> dataset == "onek1k" }
-                .map { _dataset, bed -> bed }
+                .map { _dataset, bed -> bed },
+            ciita_region_input,
+            COLLECT_MANIFESTS.out.scpc_perm_file
         )
+        }
     }
 }

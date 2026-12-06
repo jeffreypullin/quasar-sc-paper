@@ -5,7 +5,6 @@ suppressPackageStartupMessages({
   library(readr)
   library(data.table)
   library(ggplot2)
-  library(patchwork)
 })
 
 source("/home/jp2045/quasar-sc-paper/code/plot-utils.R")
@@ -59,25 +58,6 @@ gene_data <- lapply(example_cell_types, function(ct) {
     status = factor(status, levels = status_levels)
   )
 
-fail_data <- tibble(cell_type = factor(example_cell_levels, levels = example_cell_levels)) |>
-  left_join(
-    gene_data |>
-      filter(status == "No SAIGE-QTL result") |>
-      count(cell_type, name = "n_gene"),
-    by = "cell_type"
-  ) |>
-  mutate(n_gene = coalesce(n_gene, 0L))
-
-p_fail <- fail_data |>
-  ggplot(aes(cell_type, n_gene)) +
-  geom_col(width = 0.7, fill = "grey35") +
-  labs(
-    x = "Cell type",
-    y = "Non-converging SAIGE-QTL genes"
-  ) +
-  coord_flip() +
-  theme_jp_vgrid()
-
 n_sig_in_missing <- function(files, missing) {
   if (length(missing) == 0) {
     return(0)
@@ -108,7 +88,7 @@ p_var <- variant_data |>
   geom_col(width = 0.7, fill = "grey35") +
   scale_y_continuous(labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
   labs(
-    x = NULL,
+    x = "Cell type",
     y = "Significant variants in genes\nwith no SAIGE-QTL result"
   ) +
   coord_flip() +
@@ -116,7 +96,7 @@ p_var <- variant_data |>
 
 ggsave(
   "convergence-saigeqtl-vs-quasar-example-celltypes-plot.pdf",
-  plot = p_fail + p_var + plot_annotation(tag_levels = "a"),
-  width = 12,
+  plot = p_var,
+  width = 7,
   height = 5
 )

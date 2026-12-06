@@ -1,0 +1,9 @@
+name: r-tidy
+channels:
+  - conda-forge
+dependencies:
+  - r-base
+  - r-dplyr
+  - r-readr
+  - r-data.table
+  - r-r.utils

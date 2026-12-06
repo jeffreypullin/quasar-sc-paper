@@ -1,0 +1,6 @@
+name: liftover
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - ucsc-liftover

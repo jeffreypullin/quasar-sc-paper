@@ -40,8 +40,15 @@ norm_chr <- function(x) {
 
 cell_types <- c("Plasma", "B_IN", "CD4_NC")
 cell_type_levels <- unname(cell_type_lookup[cell_types])
-method_levels <- unname(method_lookup[c("lm", "p_glmm_id")])
-artefact_genes <- c("ENSG00000256453", "ENSG00000226976", "ENSG00000253626")
+method_keys <- c(
+  "lm" = "Pseudobulk LM",
+  "p_glmm_id" = "Pseudobulk P-GLMM"
+)
+method_levels <- unname(method_keys)
+method_cols <- c(
+  "Pseudobulk LM" = method_col_lookup[["Pseudobulk LM"]],
+  "Pseudobulk P-GLMM" = "#882255"
+)
 # GRCh38 MHC / HLA region (NCBI RefSeq MHC).
 hla_chr <- "6"
 hla_start <- 28510120
@@ -101,7 +108,11 @@ pb_hits <- pb_gwas_files |>
     ),
     is_trans = cis_distance > trans_mb
   ) |>
-  filter(is_trans, pvalue < sig_threshold)
+  filter(
+    is_trans,
+    pvalue < sig_threshold,
+    !in_hla(snp_chr, pos)
+  )
 
 discovery_counts <- pb_hits |>
   summarise(
@@ -111,25 +122,44 @@ discovery_counts <- pb_hits |>
   ) |>
   mutate(
     cell_type = factor(cell_type_lookup[cell_type], levels = cell_type_levels),
-    method = factor(method_lookup[model], levels = method_levels)
+    method = factor(unname(method_keys[model]), levels = method_levels)
   )
 
-write_tsv(discovery_counts, "trans-discovery-counts-plot.tsv")
+# Unique genes across Plasma / B_IN / CD4_NC under the same discovery definition.
+discovery_overall <- pb_hits |>
+  summarise(
+    n_genes = n_distinct(feature_id),
+    n_variants = n(),
+    .by = model
+  ) |>
+  mutate(
+    cell_type = "Overall",
+    method = factor(unname(method_keys[model]), levels = method_levels)
+  )
+
+write_tsv(
+  bind_rows(
+    discovery_counts |> mutate(cell_type = as.character(cell_type)),
+    discovery_overall
+  ),
+  "trans-discovery-counts-plot.tsv"
+)
 
 p_discovery <- discovery_counts |>
   ggplot(aes(cell_type, n_genes, fill = method)) +
   geom_col(position = "dodge2") +
   coord_flip() +
-  scale_fill_manual(values = method_col_lookup, drop = FALSE) +
+  scale_fill_manual(values = method_cols, drop = FALSE) +
   labs(
     x = "Cell type",
-    y = "Trans eGenes (P < 5e-8, > 5 Mb)",
+    y = "Genes with at least one genome wide significant hit",
     fill = "Method"
   ) +
   theme_jp_vgrid() +
-  theme(legend.position = "right")
+  theme(legend.position = "top")
 
 ggsave("trans-discovery-counts-plot.pdf", p_discovery, width = 10, height = 5)
+saveRDS(p_discovery, "trans-discovery-counts-plot.rds")
 
 # Matched runtime: B IN, phenotype chromosome 21.
 pb_time <- pb_gwas_files |>
@@ -181,12 +211,7 @@ ggsave("trans-time-p_glmm_id-vs-sc-plot.pdf", p_time, width = 8, height = 4)
 
 # Cross-chromosome p_glmm_id hits.
 p_glmm_id_hits <- pb_hits |>
-  filter(
-    model == "p_glmm_id",
-    geno_chr != pheno_chr,
-    !in_hla(snp_chr, pos),
-    !feature_id %in% artefact_genes
-  ) |>
+  filter(model == "p_glmm_id", geno_chr != pheno_chr) |>
   left_join(gene_map, by = "feature_id") |>
   arrange(pvalue) |>
   transmute(

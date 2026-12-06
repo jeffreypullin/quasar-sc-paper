@@ -23,6 +23,17 @@ process PERMUTE_COV {
     """
 }
 
+process PERMUTE_SCPC_COV {
+
+    input: tuple val(dataset), val(cell_type), val(cov), val(ind)
+    output: tuple val(dataset), val(cell_type), val(ind), path("permute-${cell_type}-scpc_all-${ind}.tsv")
+
+    script:
+    """
+    permute-scpc-cov.R "$ind" "$cell_type" "$cov"
+    """
+}
+
 process PERMUTE_SC_COV_WITHIN {
 
     input: tuple val(dataset), val(int_cov), val(cell_type), val(cov), val(ind)

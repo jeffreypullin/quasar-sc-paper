@@ -4,47 +4,44 @@ suppressPackageStartupMessages({
   library(dplyr)
   library(readr)
   library(ggplot2)
-  library(forcats)
-  library(patchwork)
-  library(qvalue)
   library(purrr)
-  library(stringr)
   library(tidyr)
-  library(ggh4x)
-  library(scales)
 })
+
+source("/home/jp2045/quasar-sc-paper/code/plot-utils.R")
 
 args <- commandArgs(trailingOnly = TRUE)
 
-sc_gwas_data_files <- read_tsv(args[1], show_col_types = FALSE)
-pb_gwas_data_files <- read_tsv(args[2], show_col_types = FALSE)
+sc_gwas_data_files <- read_tsv(args[1], col_types = cols(.default = "c"))
+pb_gwas_data_files <- read_tsv(args[2], col_types = cols(.default = "c"))
+
+method_keys <- c(
+  "lm" = "Pseudobulk LM",
+  "p_glmm_id" = "Pseudobulk P-GLMM",
+  "p_glmm_sc_ablate" = unname(method_lookup[["p_glmm_sc_ablate"]])
+)
+method_levels <- unname(method_keys)
 
 gwas_data <- bind_rows(
   sc_gwas_data_files |>
-    mutate(method = "single-cell"),
-  pb_gwas_data_files |>
-    mutate(method = paste0("pseudobulk-", model))
+    mutate(model = "p_glmm_sc_ablate"),
+  pb_gwas_data_files
 ) |>
-  rowwise() |>
   mutate(
-    n_total = as.numeric(read_lines(n_variants, n_max = 1)),
-    pvals   = list(read_tsv(sig_variant_file, show_col_types = FALSE)[[10]])
+    n_total = map_dbl(n_variants, \(f) as.numeric(read_lines(f, n_max = 1))),
+    pvals = map(sig_variant_file, \(f) read_tsv(f, show_col_types = FALSE)$pvalue)
   ) |>
-  ungroup() |>
   expand_grid(threshold = c(5e-8, 5e-11)) |>
-  rowwise() |>
   mutate(
     expected = n_total * threshold,
-    observed = sum(pvals < threshold, na.rm = TRUE)
-  ) |>
-  ungroup()
+    observed = map2_dbl(pvals, threshold, \(p, t) sum(p < t, na.rm = TRUE))
+  )
 
 all_counts <- gwas_data |>
-  group_by(method, model, cell_type, threshold) |>
   summarise(
     expected = sum(expected),
     observed = sum(observed),
-    .groups = "drop"
+    .by = c(model, cell_type, threshold)
   ) |>
   pivot_longer(
     cols = c(expected, observed),
@@ -52,23 +49,32 @@ all_counts <- gwas_data |>
     values_to = "count"
   ) |>
   mutate(
+    method = factor(unname(method_keys[model]), levels = method_levels),
     type = factor(
       type,
-      levels = c("expected", "observed"),
-      labels = c("Expected", "Observed")
+      levels = c("observed", "expected"),
+      labels = c("Observed", "Expected")
     ),
-    threshold = formatC(threshold, format = "e", digits = 0),
+    threshold = factor(
+      formatC(threshold, format = "e", digits = 0),
+      levels = c("5e-08", "5e-11")
+    )
   )
 
-p <- ggplot(all_counts, aes(x = threshold, y = count, fill = type)) +
-  geom_col(position = "dodge") +
-  facet_wrap(~method) +
+write_tsv(all_counts, "perm-gwas-overall-plot.tsv")
+
+p <- all_counts |>
+  ggplot(aes(threshold, count, fill = type)) +
+  geom_col(position = "dodge2") +
+  facet_wrap(~method, nrow = 1) +
+  scale_fill_manual(values = c(Observed = "grey20", Expected = "grey70")) +
   labs(
-    x = "Significance threshold",
-    y = "Number of significant variants",
+    x = "P-value threshold",
+    y = "Significant variants",
     fill = NULL
   ) +
-  theme_bw() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  theme_jp() +
+  theme(legend.position = "top")
 
-ggsave("perm-gwas-overall-plot.pdf", p, width = 8, height = 5)
+ggsave("perm-gwas-overall-plot.pdf", p, width = 10, height = 4)
+saveRDS(p, "perm-gwas-overall-plot.rds")

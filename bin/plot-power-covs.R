@@ -14,13 +14,15 @@ args <- commandArgs(trailingOnly = TRUE)
 
 source("/home/jp2045/quasar-sc-paper/code/plot-utils.R")
 
-sc_data_files <- read_tsv(args[1], show_col_types = FALSE) |>
+sc_data_files <- read_tsv(args[1], show_col_types = FALSE)
+sc_data_files <- sc_data_files |>
   filter(
     dataset == "onek1k",
     model == "p_glmm_sc",
     data_type == "counts",
-    indiv_frac == 1,
-    count_frac == 1,
+    as.numeric(cell_frac) == 1,
+    as.numeric(indiv_frac) == 1,
+    as.numeric(count_frac) == 1,
     as.numeric(min_n_cells) < 0,
     ablate == "none"
   ) |>

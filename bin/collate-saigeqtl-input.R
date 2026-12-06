@@ -34,7 +34,7 @@ sc_counts <- sc_counts |>
   select(sample_id, log_cell_read_counts, any_of(chr_genes))
 
 covs <- left_join(expr_covs, geno_pcs, by = "sample_id") |>
-  select(sample_id, sex, age, paste0("PC_", 1:5), paste0("geno_pc", 1:6))
+  select(sample_id, sex, age, paste0("PC_", 1:2), paste0("geno_pc", 1:6))
 
 all_data <- left_join(covs, sc_counts, by = "sample_id")
 
